@@ -49,6 +49,10 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   const [isActorMode, setIsActorMode] = useState(false);
   const [actorCharacter, setActorCharacter] = useState('');
   const [isWaitingForActor, setIsWaitingForActor] = useState(false);
+  
+  const isPlayingRef = useRef(false);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  
   const [elKey, setElKey] = useState('');
   const [elVoices, setElVoices] = useState<any[]>([]);
   const [elStatus, setElStatus] = useState<'off' | 'checking' | 'ok' | 'err'>('off');
@@ -95,12 +99,20 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
     };
   }, []);
 
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
   const stopAudio = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
     if (audioRef.current) {
       audioRef.current.pause();
+      audioRef.current.currentTime = 0;
       audioRef.current = null;
     }
-    synth.current?.cancel();
+    if (synth.current) {
+      synth.current.cancel();
+    }
   }, []);
 
   const getVoiceForCharacter = useCallback((narrador: string | null) => {
@@ -139,6 +151,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   }, [characters, language]);
 
   const speakText = useCallback((texto: string, narrador: string | null, onEnd: () => void) => {
+    if (!isPlayingRef.current) return;
     stopAudio();
     
     // ElevenLabs logic
@@ -199,7 +212,9 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   };
 
   const playLine = useCallback((idx: number) => {
-    if (!isPlaying || idx >= lines.length) {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    
+    if (!isPlayingRef.current || idx >= lines.length) {
       setIsPlaying(false);
       setIsWaitingForActor(false);
       return;
@@ -220,12 +235,16 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
     if (line.tipo === 'character') {
-      setTimeout(() => playLine(idx + 1), 100);
+      timerRef.current = setTimeout(() => {
+        if (isPlayingRef.current) playLine(idx + 1);
+      }, 100);
       return;
     }
 
     if (line.tipo === 'scene' || line.tipo === 'transition') {
-      setTimeout(() => playLine(idx + 1), 300);
+      timerRef.current = setTimeout(() => {
+        if (isPlayingRef.current) playLine(idx + 1);
+      }, 300);
       return;
     }
 
@@ -234,7 +253,9 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                       (readMode === 'acao' && line.tipo === 'action');
 
     if (!shouldRead) {
-      setTimeout(() => playLine(idx + 1), 50);
+      timerRef.current = setTimeout(() => {
+        if (isPlayingRef.current) playLine(idx + 1);
+      }, 50);
       return;
     }
 
@@ -244,9 +265,9 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
     }
 
     speakText(line.texto, line.narrador || null, () => {
-      if (isPlaying) playLine(idx + 1);
+      if (isPlayingRef.current) playLine(idx + 1);
     });
-  }, [isPlaying, lines, readMode, isActorMode, actorCharacter, speakText]);
+  }, [lines, readMode, isActorMode, actorCharacter, speakText]);
 
   useEffect(() => {
     if (isPlaying && !isWaitingForActor) {
@@ -283,8 +304,19 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
         reader.readAsText(file, 'UTF-8');
       } else if (ext === 'pdf') {
         reader.onload = async (ev) => {
-          const lines = await parsePDF(ev.target?.result as ArrayBuffer);
-          openPreview(lines, file.name);
+          try {
+            const lines = await parsePDF(ev.target?.result as ArrayBuffer);
+            if (!lines || lines.length === 0) throw new Error('Nenhuma linha encontrada no PDF');
+            openPreview(lines, file.name);
+          } catch (err) {
+            console.error('Erro ao processar PDF:', err);
+            alert('Não foi possível ler este PDF. Tente converter para texto ou usar um arquivo FDX.');
+            setIsLoading(false);
+          }
+        };
+        reader.onerror = () => {
+          alert('Erro ao carregar o arquivo.');
+          setIsLoading(false);
         };
         reader.readAsArrayBuffer(file);
       } else {
@@ -476,12 +508,20 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
                 />
-                <button 
-                  onClick={() => applyLines(parseGeneric(pasteText), 'Texto Colado', false)}
-                  className="w-full mt-2 bg-[#e8d5a3] text-[#0a0a0a] py-2 rounded-lg text-sm font-medium hover:bg-[#c4a87a]"
-                >
-                  Processar ▶
-                </button>
+                <div className="flex gap-2 mt-2">
+                  <button 
+                    onClick={() => applyLines(parseGeneric(pasteText), 'Texto Colado', false)}
+                    className="flex-1 bg-[#e8d5a3] text-[#0a0a0a] py-2 rounded-lg text-sm font-medium hover:bg-[#c4a87a]"
+                  >
+                    Processar ▶
+                  </button>
+                  <button 
+                    onClick={() => setPasteText('')}
+                    className="px-3 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-[#777] hover:text-white"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
               </motion.div>
             )}
 
@@ -827,7 +867,28 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                       )}>
                         {line.tipo}
                       </span>
-                      <span className="text-sm leading-relaxed">{line.texto}</span>
+                      <div className="flex-1 min-w-0">
+                        <span className="text-sm leading-relaxed">{line.texto}</span>
+                        <div className="flex gap-1 mt-2 md:hidden">
+                          {['scene', 'character', 'dialogue', 'action'].map(t => (
+                            <button 
+                              key={t}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const newLines = [...previewLines];
+                                newLines[i].tipo = t as LineType;
+                                setPreviewLines(newLines);
+                              }}
+                              className={cn(
+                                "text-[0.5rem] px-1 rounded border border-[#2a2a2a] uppercase",
+                                line.tipo === t ? "bg-[#e8d5a3] text-[#0a0a0a]" : "text-[#777]"
+                              )}
+                            >
+                              {t.slice(0, 3)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -867,6 +928,36 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                     <div className="flex gap-2">
                       <button 
                         onClick={() => {
+                          if (previewSel <= 0) return;
+                          const newLines = [...previewLines];
+                          const temp = newLines[previewSel];
+                          newLines[previewSel] = newLines[previewSel - 1];
+                          newLines[previewSel - 1] = temp;
+                          setPreviewLines(newLines);
+                          setPreviewSel(previewSel - 1);
+                        }}
+                        className="flex-1 py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-xs text-[#777] hover:text-white"
+                      >
+                        Subir
+                      </button>
+                      <button 
+                        onClick={() => {
+                          if (previewSel >= previewLines.length - 1) return;
+                          const newLines = [...previewLines];
+                          const temp = newLines[previewSel];
+                          newLines[previewSel] = newLines[previewSel + 1];
+                          newLines[previewSel + 1] = temp;
+                          setPreviewLines(newLines);
+                          setPreviewSel(previewSel + 1);
+                        }}
+                        className="flex-1 py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-xs text-[#777] hover:text-white"
+                      >
+                        Baixar
+                      </button>
+                    </div>
+                    <div className="flex gap-2">
+                      <button 
+                        onClick={() => {
                           const newLines = [...previewLines];
                           newLines.splice(previewSel, 1);
                           setPreviewLines(newLines);
@@ -877,7 +968,18 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                         Deletar
                       </button>
                     </div>
-                    <div className="pt-6 border-t border-[#2a2a2a]">
+                    <div className="pt-6 border-t border-[#2a2a2a] space-y-2">
+                      <button 
+                        onClick={() => {
+                          const newLines = [...previewLines];
+                          newLines.splice(previewSel, 0, { texto: 'Nova linha...', tipo: 'action' });
+                          setPreviewLines(newLines);
+                          setPreviewSel(previewSel);
+                        }}
+                        className="w-full py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-xs text-[#777] hover:text-[#e8d5a3] hover:border-[#e8d5a3]"
+                      >
+                        + Inserir antes
+                      </button>
                       <button 
                         onClick={() => {
                           const newLines = [...previewLines];
@@ -887,7 +989,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                         }}
                         className="w-full py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-xs text-[#777] hover:text-[#e8d5a3] hover:border-[#e8d5a3]"
                       >
-                        + Adicionar linha depois
+                        + Inserir depois
                       </button>
                     </div>
                   </div>
