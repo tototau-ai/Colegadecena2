@@ -68,6 +68,18 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   const [previewLines, setPreviewLines] = useState<ScriptLine[]>([]);
   const [previewSel, setPreviewSel] = useState(-1);
   const [previewHistory, setPreviewHistory] = useState<ScriptLine[][]>([]);
+
+  const pushPreviewHistory = (newLines: ScriptLine[]) => {
+    setPreviewHistory(prev => [...prev.slice(-19), previewLines]);
+    setPreviewLines(newLines);
+  };
+
+  const undoPreview = () => {
+    if (previewHistory.length === 0) return;
+    const last = previewHistory[previewHistory.length - 1];
+    setPreviewLines(last);
+    setPreviewHistory(prev => prev.slice(0, -1));
+  };
   
   // Modals
   const [showPaywall, setShowPaywall] = useState(false);
@@ -840,6 +852,11 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                 <p className="text-[0.72rem] text-[#777] mt-1">Clique em qualquer linha para editar tipo ou texto.</p>
               </div>
               <div className="flex gap-3">
+                {previewHistory.length > 0 && (
+                  <button onClick={undoPreview} className="flex items-center gap-2 px-4 py-2 border border-[#2a2a2a] rounded-lg text-sm text-[#777] hover:text-white">
+                    <Undo2 className="w-4 h-4" /> Desfazer
+                  </button>
+                )}
                 <button onClick={() => setShowPreview(false)} className="px-5 py-2 border border-[#2a2a2a] rounded-lg text-sm text-[#777] hover:text-white">Cancelar</button>
                 <button onClick={confirmPreview} className="px-6 py-2 bg-[#e8d5a3] text-[#0a0a0a] rounded-lg text-sm font-medium hover:bg-[#c4a87a]">Confirmar e Carregar ▶</button>
               </div>
@@ -893,9 +910,60 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                   ))}
                 </div>
               </div>
-              <div className="w-80 bg-[#141414] p-6 overflow-y-auto">
+              <div className="w-80 bg-[#141414] p-6 overflow-y-auto border-l border-[#2a2a2a]">
+                <div className="mb-8 space-y-3">
+                  <div className="text-[0.6rem] tracking-widest uppercase text-[#777] mb-4">Ações em Massa</div>
+                  <button 
+                    onClick={() => {
+                      const newLines = [...previewLines];
+                      const merged: ScriptLine[] = [];
+                      newLines.forEach(l => {
+                        const last = merged[merged.length - 1];
+                        if (last && last.tipo === 'dialogue' && l.tipo === 'dialogue' && last.narrador === l.narrador) {
+                          last.texto += ' ' + l.texto;
+                        } else if (last && last.tipo === 'action' && l.tipo === 'action') {
+                          last.texto += ' ' + l.texto;
+                        } else {
+                          merged.push({ ...l });
+                        }
+                      });
+                      pushPreviewHistory(merged);
+                    }}
+                    className="w-full py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-[0.65rem] text-[#777] hover:text-[#e8d5a3] hover:border-[#e8d5a3] flex items-center justify-center gap-2"
+                  >
+                    <FileText className="w-3.5 h-3.5" /> Mesclar Diálogos
+                  </button>
+                  <button 
+                    onClick={() => {
+                      const newLines = previewLines.map(l => {
+                        const text = l.texto.trim();
+                        if (text === text.toUpperCase() && /[A-Z]/.test(text) && text.length < 40 && !text.includes(':') && !text.startsWith('(')) {
+                          return { ...l, tipo: 'character' as LineType };
+                        }
+                        return l;
+                      });
+                      pushPreviewHistory(newLines);
+                    }}
+                    className="w-full py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-[0.65rem] text-[#777] hover:text-[#e8d5a3] hover:border-[#e8d5a3] flex items-center justify-center gap-2"
+                  >
+                    <User className="w-3.5 h-3.5" /> Detectar Personagens
+                  </button>
+                  <button 
+                    onClick={() => {
+                      const newLines = previewLines.filter(l => {
+                        const t = l.texto.trim();
+                        return !(/^\d+$/.test(t) || t.toLowerCase().includes('página') || t.toLowerCase().includes('page'));
+                      });
+                      pushPreviewHistory(newLines);
+                    }}
+                    className="w-full py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-[0.65rem] text-[#777] hover:text-[#e8d5a3] hover:border-[#e8d5a3] flex items-center justify-center gap-2"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Limpar Cabeçalhos
+                  </button>
+                </div>
+
                 {previewSel >= 0 ? (
-                  <div className="space-y-6">
+                  <div className="space-y-6 pt-6 border-t border-[#2a2a2a]">
                     <div className="text-[0.6rem] tracking-widest uppercase text-[#777]">Editar Linha {previewSel + 1}</div>
                     <div>
                       <label className="block text-[0.62rem] text-[#777] uppercase mb-2">Tipo</label>
@@ -905,7 +973,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                         onChange={(e) => {
                           const newLines = [...previewLines];
                           newLines[previewSel].tipo = e.target.value as LineType;
-                          setPreviewLines(newLines);
+                          pushPreviewHistory(newLines);
                         }}
                       >
                         {['scene', 'character', 'dialogue', 'direction', 'action', 'transition'].map(t => (
@@ -921,8 +989,9 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                         onChange={(e) => {
                           const newLines = [...previewLines];
                           newLines[previewSel].texto = e.target.value;
-                          setPreviewLines(newLines);
+                          setPreviewLines(newLines); // No history for every keystroke
                         }}
+                        onBlur={() => pushPreviewHistory(previewLines)}
                       />
                     </div>
                     <div className="flex gap-2">
@@ -933,7 +1002,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                           const temp = newLines[previewSel];
                           newLines[previewSel] = newLines[previewSel - 1];
                           newLines[previewSel - 1] = temp;
-                          setPreviewLines(newLines);
+                          pushPreviewHistory(newLines);
                           setPreviewSel(previewSel - 1);
                         }}
                         className="flex-1 py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-xs text-[#777] hover:text-white"
@@ -947,7 +1016,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                           const temp = newLines[previewSel];
                           newLines[previewSel] = newLines[previewSel + 1];
                           newLines[previewSel + 1] = temp;
-                          setPreviewLines(newLines);
+                          pushPreviewHistory(newLines);
                           setPreviewSel(previewSel + 1);
                         }}
                         className="flex-1 py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-xs text-[#777] hover:text-white"
@@ -960,7 +1029,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                         onClick={() => {
                           const newLines = [...previewLines];
                           newLines.splice(previewSel, 1);
-                          setPreviewLines(newLines);
+                          pushPreviewHistory(newLines);
                           setPreviewSel(-1);
                         }}
                         className="flex-1 py-2 border border-red-500/40 text-red-400 rounded-lg text-xs hover:bg-red-500/10"
@@ -973,7 +1042,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                         onClick={() => {
                           const newLines = [...previewLines];
                           newLines.splice(previewSel, 0, { texto: 'Nova linha...', tipo: 'action' });
-                          setPreviewLines(newLines);
+                          pushPreviewHistory(newLines);
                           setPreviewSel(previewSel);
                         }}
                         className="w-full py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-xs text-[#777] hover:text-[#e8d5a3] hover:border-[#e8d5a3]"
@@ -984,7 +1053,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                         onClick={() => {
                           const newLines = [...previewLines];
                           newLines.splice(previewSel + 1, 0, { texto: 'Nova linha...', tipo: 'action' });
-                          setPreviewLines(newLines);
+                          pushPreviewHistory(newLines);
                           setPreviewSel(previewSel + 1);
                         }}
                         className="w-full py-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg text-xs text-[#777] hover:text-[#e8d5a3] hover:border-[#e8d5a3]"

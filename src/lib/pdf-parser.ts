@@ -15,61 +15,115 @@ export async function parsePDF(buf: ArrayBuffer): Promise<ScriptLine[]> {
     });
     
     const pdf = await loadingTask.promise;
-    const result: ScriptLine[] = [];
-    let currentCharacter = '';
+    const allLines: { text: string; x: number; y: number; page: number }[] = [];
 
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
+      const viewport = page.getViewport({ scale: 1.0 });
+      const pageHeight = viewport.height;
       
-      const linesMap: Record<number, any[]> = {};
-      content.items.forEach((item: any) => {
-        if (!item.str || !item.str.trim()) return;
-        const y = Math.round(item.transform[5] / 4) * 4;
-        if (!linesMap[y]) linesMap[y] = [];
-        linesMap[y].push(item);
-      });
+      const items = content.items.map((item: any) => ({
+        str: item.str,
+        x: item.transform[4],
+        y: item.transform[5],
+      })).filter(item => item.str.trim().length > 0);
 
-      const sortedY = Object.keys(linesMap).map(Number).sort((a, b) => b - a);
+      items.sort((a, b) => b.y - a.y || a.x - b.x);
 
-      sortedY.forEach(y => {
-        const items = linesMap[y].sort((a, b) => a.transform[4] - b.transform[4]);
-        const text = items.map(it => it.str).join(' ').trim();
-        const x = items[0].transform[4];
+      let currentLine: any = null;
+      items.forEach(item => {
+        // Filter headers/footers
+        const relY = item.y / pageHeight;
+        if (relY < 0.05 || relY > 0.95) return;
 
-        if (text.length < 1) return;
-
-        let tipo: LineType = 'action';
-        let narrador: string | undefined = undefined;
-
-        const isUpper = text === text.toUpperCase() && /[A-Z]/.test(text);
-        const isCentered = x > 100 && x < 400;
-        const isScene = /^(INT\.|EXT\.|INT\/EXT\.|I\/E\.|EST\.|CENA|SEQUÊNCIA|SCENE|LOCAL:)/i.test(text);
-        const isTransition = /^(FADE|CUT|DISSOLVE|CORTE|SUBIDA|DESCIDA|FIM|THE END|FECHA)/i.test(text) || (x > 400 && isUpper);
-
-        if (isScene) {
-          tipo = 'scene';
-          currentCharacter = '';
-        } else if (isTransition) {
-          tipo = 'transition';
-          currentCharacter = '';
-        } else if (isCentered && isUpper && !text.includes(':') && text.length < 50 && !text.startsWith('(')) {
-          tipo = 'character';
-          currentCharacter = text.replace(/\(.*?\)/g, '').trim();
-        } else if (currentCharacter && x > 60 && x < 440) {
-          tipo = 'dialogue';
-          narrador = currentCharacter;
-        } else if (text.startsWith('(') || (currentCharacter && text.includes('(') && text.length < 80)) {
-          tipo = 'direction';
-          narrador = currentCharacter;
+        if (!currentLine || Math.abs(item.y - currentLine.y) > 5) {
+          if (currentLine) allLines.push(currentLine);
+          currentLine = { text: item.str, x: item.x, y: item.y, page: i };
+        } else {
+          currentLine.text += (currentLine.text.endsWith(' ') ? '' : ' ') + item.str;
+          currentLine.x = Math.min(currentLine.x, item.x);
         }
-
-        result.push({ texto: text, tipo, narrador });
       });
+      if (currentLine) allLines.push(currentLine);
     }
 
-    if (result.length === 0) throw new Error('PDF sem texto extraível.');
-    return result;
+    if (allLines.length === 0) throw new Error('PDF sem texto extraível.');
+
+    // --- Indentation Clustering ---
+    // Find common X-coordinates to identify margins
+    const xCoords = allLines.map(l => Math.round(l.x / 10) * 10);
+    const freq: Record<number, number> = {};
+    xCoords.forEach(x => freq[x] = (freq[x] || 0) + 1);
+    
+    const sortedFreq = Object.entries(freq).sort((a, b) => b[1] - a[1]);
+    const peaks = sortedFreq.slice(0, 5).map(p => Number(p[0])).sort((a, b) => a - b);
+    
+    // Heuristic margins based on peaks
+    const actionMargin = peaks[0] || 50;
+    const dialogueMargin = peaks.find(p => p > actionMargin + 40) || 150;
+    const characterMargin = peaks.find(p => p > dialogueMargin + 40) || 220;
+
+    const result: ScriptLine[] = [];
+    let currentCharacter = '';
+
+    allLines.forEach(line => {
+      const text = line.text.trim();
+      const x = line.x;
+      const isUpper = text === text.toUpperCase() && /[A-Z]/.test(text);
+      
+      let tipo: LineType = 'action';
+      let narrador: string | undefined = undefined;
+
+      const isScene = /^(INT\.|EXT\.|INT\/EXT\.|I\/E\.|EST\.|CENA|SEQUÊNCIA|SCENE|LOCAL:)/i.test(text);
+      const isTransition = /^(FADE|CUT|DISSOLVE|CORTE|SUBIDA|DESCIDA|FIM|THE END|FECHA|VOLTA)/i.test(text) || (x > 350 && isUpper);
+      
+      // Refined classification based on margins
+      const distToChar = Math.abs(x - characterMargin);
+      const distToDiag = Math.abs(x - dialogueMargin);
+      const distToAct = Math.abs(x - actionMargin);
+
+      if (isScene) {
+        tipo = 'scene';
+        currentCharacter = '';
+      } else if (isTransition) {
+        tipo = 'transition';
+        currentCharacter = '';
+      } else if (isUpper && distToChar < 40 && text.length < 40 && !text.startsWith('(')) {
+        tipo = 'character';
+        currentCharacter = text.replace(/\(.*?\)/g, '').trim();
+      } else if (text.startsWith('(') && text.endsWith(')') && (distToDiag < 50 || distToChar < 50)) {
+        tipo = 'direction';
+        narrador = currentCharacter;
+      } else if (currentCharacter && (distToDiag < 60 || (x > dialogueMargin - 20 && x < characterMargin))) {
+        tipo = 'dialogue';
+        narrador = currentCharacter;
+      } else {
+        // Fallback or Action
+        if (currentCharacter && x > dialogueMargin - 20 && x < characterMargin) {
+          tipo = 'dialogue';
+          narrador = currentCharacter;
+        } else {
+          tipo = 'action';
+          currentCharacter = '';
+        }
+      }
+
+      result.push({ texto: text, tipo, narrador });
+    });
+
+    // Post-processing: Merge consecutive lines
+    const finalResult: ScriptLine[] = [];
+    result.forEach(line => {
+      const last = finalResult[finalResult.length - 1];
+      if (last && last.tipo === line.tipo && last.narrador === line.narrador && line.tipo !== 'character' && line.tipo !== 'scene') {
+        last.texto += ' ' + line.texto;
+      } else {
+        finalResult.push({ ...line });
+      }
+    });
+
+    return finalResult;
   } catch (err) {
     console.error('Erro no parsePDF:', err);
     throw err;
