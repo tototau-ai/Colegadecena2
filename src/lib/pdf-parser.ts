@@ -1,109 +1,77 @@
 import * as pdfjs from 'pdfjs-dist';
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { ScriptLine, LineType } from '../types';
 
-// Initialize worker
+// Initialize worker with stable v3 CDN
 if (typeof window !== 'undefined') {
-  try {
-    // Try local worker first, fallback to CDN
-    pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker || `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`;
-  } catch (e) {
-    console.warn('Failed to set local PDF worker, falling back to CDN', e);
-    pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.worker.min.mjs`;
-  }
+  pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js`;
 }
 
 export async function parsePDF(buf: ArrayBuffer): Promise<ScriptLine[]> {
   try {
     const loadingTask = pdfjs.getDocument({ 
       data: new Uint8Array(buf),
-      useSystemFonts: true,
-      isEvalSupported: false
+      cMapUrl: `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/`,
+      cMapPacked: true,
     });
     
     const pdf = await loadingTask.promise;
-    const allLines: any[] = [];
+    const result: ScriptLine[] = [];
+    let currentCharacter = '';
 
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
       
-      const groups: Record<number, { y: number; xMin: number; tokens: any[] }> = {};
-      
+      const linesMap: Record<number, any[]> = {};
       content.items.forEach((item: any) => {
         if (!item.str || !item.str.trim()) return;
-        const y = Math.round(item.transform[5]);
-        const x = Math.round(item.transform[4]);
-        
-        if (!groups[y]) {
-          groups[y] = { y, xMin: 999, tokens: [] };
-        }
-        if (x < groups[y].xMin) groups[y].xMin = x;
-        groups[y].tokens.push({ x, w: item.width || 0, str: item.str });
+        const y = Math.round(item.transform[5] / 4) * 4;
+        if (!linesMap[y]) linesMap[y] = [];
+        linesMap[y].push(item);
       });
 
-      const pageLines = Object.values(groups).map((g) => {
-        g.tokens.sort((a, b) => a.x - b.x);
-        let texto = '';
-        g.tokens.forEach((tk, i) => {
-          if (i === 0) {
-            texto = tk.str;
-          } else {
-            const gap = tk.x - (g.tokens[i - 1].x + (g.tokens[i - 1].w || g.tokens[i - 1].str.length * 5.5));
-            texto += (gap > 3 ? ' ' : '') + tk.str;
-          }
-        });
-        return { y: g.y, x: g.xMin, texto: texto.replace(/  +/g, ' ').trim() };
+      const sortedY = Object.keys(linesMap).map(Number).sort((a, b) => b - a);
+
+      sortedY.forEach(y => {
+        const items = linesMap[y].sort((a, b) => a.transform[4] - b.transform[4]);
+        const text = items.map(it => it.str).join(' ').trim();
+        const x = items[0].transform[4];
+
+        if (text.length < 1) return;
+
+        let tipo: LineType = 'action';
+        let narrador: string | undefined = undefined;
+
+        const isUpper = text === text.toUpperCase() && /[A-Z]/.test(text);
+        const isCentered = x > 100 && x < 400;
+        const isScene = /^(INT\.|EXT\.|INT\/EXT\.|I\/E\.|EST\.|CENA|SEQUÊNCIA|SCENE|LOCAL:)/i.test(text);
+        const isTransition = /^(FADE|CUT|DISSOLVE|CORTE|SUBIDA|DESCIDA|FIM|THE END|FECHA)/i.test(text) || (x > 400 && isUpper);
+
+        if (isScene) {
+          tipo = 'scene';
+          currentCharacter = '';
+        } else if (isTransition) {
+          tipo = 'transition';
+          currentCharacter = '';
+        } else if (isCentered && isUpper && !text.includes(':') && text.length < 50 && !text.startsWith('(')) {
+          tipo = 'character';
+          currentCharacter = text.replace(/\(.*?\)/g, '').trim();
+        } else if (currentCharacter && x > 60 && x < 440) {
+          tipo = 'dialogue';
+          narrador = currentCharacter;
+        } else if (text.startsWith('(') || (currentCharacter && text.includes('(') && text.length < 80)) {
+          tipo = 'direction';
+          narrador = currentCharacter;
+        }
+
+        result.push({ texto: text, tipo, narrador });
       });
-      
-      // Sort page lines by Y descending
-      pageLines.sort((a, b) => b.y - a.y);
-      allLines.push(...pageLines);
     }
 
-    // Heuristics for script parsing
-    const result: ScriptLine[] = [];
-    let currentCharacter = '';
-
-    allLines.forEach((line) => {
-      const t = line.texto;
-      const x = line.x;
-      
-      if (t.length < 2) return;
-      if (/^\d+\.?$/.test(t)) return; // Skip page numbers
-
-      let tipo: LineType = 'action';
-      let narrador: string | undefined = undefined;
-
-      // Character detection: Usually centered and uppercase
-      const isUpper = t === t.toUpperCase();
-      const isCentered = x > 150 && x < 350;
-      const isScene = /^(INT\.|EXT\.|INT\/EXT\.|I\/E\.)/.test(t);
-      const isTransition = /^(FADE|CUT|DISSOLVE|CORTE|IRIS)/.test(t) || (x > 400 && isUpper);
-
-      if (isScene) {
-        tipo = 'scene';
-        currentCharacter = '';
-      } else if (isTransition) {
-        tipo = 'transition';
-        currentCharacter = '';
-      } else if (isCentered && isUpper && !t.includes(':') && t.length < 40) {
-        tipo = 'character';
-        currentCharacter = t;
-      } else if (currentCharacter && x > 100 && x < 400) {
-        tipo = 'dialogue';
-        narrador = currentCharacter;
-      } else if (t.startsWith('(') && t.endsWith(')')) {
-        tipo = 'direction';
-        narrador = currentCharacter;
-      }
-
-      result.push({ texto: t, tipo, narrador });
-    });
-
+    if (result.length === 0) throw new Error('PDF sem texto extraível.');
     return result;
   } catch (err) {
-    console.error('Error parsing PDF:', err);
+    console.error('Erro no parsePDF:', err);
     throw err;
   }
 }
