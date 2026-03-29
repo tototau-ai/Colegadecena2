@@ -49,6 +49,8 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   const [isActorMode, setIsActorMode] = useState(false);
   const [actorCharacter, setActorCharacter] = useState('');
   const [isWaitingForActor, setIsWaitingForActor] = useState(false);
+  const [narratorVoiceId, setNarratorVoiceId] = useState<string | null>(null);
+  const [narratorProfile, setNarratorProfile] = useState('neutro');
   
   const isPlayingRef = useRef(false);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -102,14 +104,20 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
 
   useEffect(() => {
     const loadVoices = () => {
-      window.speechSynthesis.getVoices();
+      if (synth.current) {
+        synth.current.getVoices();
+      }
     };
-    window.speechSynthesis.onvoiceschanged = loadVoices;
-    loadVoices();
+    if (window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+      loadVoices();
+    }
     return () => {
-      window.speechSynthesis.onvoiceschanged = null;
+      if (window.speechSynthesis) {
+        window.speechSynthesis.onvoiceschanged = null;
+      }
     };
-  }, []);
+  }, [language]);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -118,11 +126,16 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   const stopAudio = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
     if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
-      audioRef.current.currentTime = 0;
       audioRef.current = null;
     }
     if (synth.current) {
+      if (currentUtterance.current) {
+        currentUtterance.current.onend = null;
+        currentUtterance.current.onerror = null;
+      }
       synth.current.cancel();
     }
   }, []);
@@ -133,7 +146,18 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
     const langVoices = voices.filter(v => v.lang.startsWith(language.slice(0, 2)));
     const targetVoices = langVoices.length > 0 ? langVoices : voices;
     
-    if (!narrador || !characters[narrador]) return targetVoices[0];
+    if (!narrador) {
+      // Narrator logic
+      const profile = CASTING_PROFILES.find(p => p.id === narratorProfile);
+      const ehMasc = (v: SpeechSynthesisVoice) => v.name.toLowerCase().includes('male') || v.name.toLowerCase().includes('masculin');
+      const ehFem = (v: SpeechSynthesisVoice) => v.name.toLowerCase().includes('female') || v.name.toLowerCase().includes('feminina');
+      
+      if (profile?.masc === true) return targetVoices.find(ehMasc) || targetVoices[0];
+      if (profile?.masc === false) return targetVoices.find(ehFem) || targetVoices[0];
+      return targetVoices[0];
+    }
+    
+    if (!characters[narrador]) return targetVoices[0];
     
     const char = characters[narrador];
     const profile = CASTING_PROFILES.find(p => p.id === char.perfil);
@@ -194,10 +218,32 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
         audio.play();
       })
       .catch(() => speakWithBrowser(texto, narrador, onEnd));
+    } else if (elKey && elVoices.length && !narrador && narratorVoiceId) {
+      // Narrator ElevenLabs
+      fetch(`https://api.elevenlabs.io/v1/text-to-speech/${narratorVoiceId}`, {
+        method: 'POST',
+        headers: { 'xi-api-key': elKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: texto,
+          model_id: 'eleven_multilingual_v2'
+        })
+      })
+      .then(r => r.blob())
+      .then(blob => {
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          onEnd();
+        };
+        audio.play();
+      })
+      .catch(() => speakWithBrowser(texto, narrador, onEnd));
     } else {
       speakWithBrowser(texto, narrador, onEnd);
     }
-  }, [elKey, elVoices, characters, stopAudio]);
+  }, [elKey, elVoices, characters, stopAudio, language, speed, getVoiceForCharacter]);
 
   const speakWithBrowser = (texto: string, narrador: string | null, onEnd: () => void) => {
     if (!synth.current) return onEnd();
@@ -279,7 +325,65 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
     speakText(line.texto, line.narrador || null, () => {
       if (isPlayingRef.current) playLine(idx + 1);
     });
-  }, [lines, readMode, isActorMode, actorCharacter, speakText]);
+  }, [lines, readMode, isActorMode, actorCharacter, speakText, currentLineIdx]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && isWaitingForActor) {
+        e.preventDefault();
+        setIsWaitingForActor(false);
+        playLine(currentLineIdx + 1);
+      } else if (e.code === 'Space' && !showPreview && !showVoiceModal && !showPaste) {
+        e.preventDefault();
+        setIsPlaying(prev => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isWaitingForActor, currentLineIdx, playLine, showPreview, showVoiceModal, showPaste]);
+
+  const previewVoice = (voiceId: string | null, profileId: string | null) => {
+    if (!synth.current) return;
+    synth.current.cancel();
+    
+    if (elKey && voiceId) {
+      fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+        method: 'POST',
+        headers: { 'xi-api-key': elKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: "Olá, esta é a minha voz no Colega de Cena.",
+          model_id: 'eleven_multilingual_v2'
+        })
+      })
+      .then(r => r.blob())
+      .then(blob => {
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.play();
+      });
+    } else {
+      const utt = new SpeechSynthesisUtterance("Olá, esta é a minha voz no Colega de Cena.");
+      utt.lang = language;
+      
+      const voices = synth.current.getVoices();
+      const langVoices = voices.filter(v => v.lang.startsWith(language.slice(0, 2)));
+      const targetVoices = langVoices.length > 0 ? langVoices : voices;
+      
+      if (profileId) {
+        const profile = CASTING_PROFILES.find(p => p.id === profileId);
+        const ehMasc = (v: SpeechSynthesisVoice) => v.name.toLowerCase().includes('male') || v.name.toLowerCase().includes('masculin');
+        const ehFem = (v: SpeechSynthesisVoice) => v.name.toLowerCase().includes('female') || v.name.toLowerCase().includes('feminina');
+        
+        if (profile?.masc === true) utt.voice = targetVoices.find(ehMasc) || targetVoices[0];
+        else if (profile?.masc === false) utt.voice = targetVoices.find(ehFem) || targetVoices[0];
+        else utt.voice = targetVoices[0];
+      } else {
+        utt.voice = targetVoices[0];
+      }
+      
+      synth.current.speak(utt);
+    }
+  };
 
   useEffect(() => {
     if (isPlaying && !isWaitingForActor) {
@@ -401,6 +505,8 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   const togglePlayState = () => {
     if (isWaitingForActor) {
       setIsWaitingForActor(false);
+      setIsPlaying(true);
+      playLine(currentLineIdx + 1);
     } else {
       setIsPlaying(!isPlaying);
     }
@@ -662,9 +768,29 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
           </section>
 
           {/* Characters List */}
-          <section className="p-4 flex-1">
+          <section className="p-4 flex-1 overflow-y-auto">
             <div className="text-[0.6rem] tracking-widest uppercase text-[#777] mb-3">Personagens e Vozes</div>
             <div className="space-y-2">
+              {/* Narrator Entry */}
+              <div className="flex items-center gap-3 p-2 rounded-lg border border-transparent hover:bg-[#1e1e1e] hover:border-[#2a2a2a] transition-all">
+                <div className="w-8 h-8 rounded-full bg-[#2a2a2a] flex items-center justify-center text-[0.65rem] font-bold shrink-0 text-[#777]">
+                  NA
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[0.78rem] font-medium truncate">Narrador (Ações)</div>
+                  <div className="text-[0.65rem] text-[#777] truncate">
+                    {narratorVoiceId && elVoices.length ? `EL: ${elVoices.find((v: any) => v.voice_id === narratorVoiceId)?.name}` : 
+                     `${CASTING_PROFILES.find(p => p.id === narratorProfile)?.icon} ${CASTING_PROFILES.find(p => p.id === narratorProfile)?.label}`}
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setShowVoiceModal('__narrator__')}
+                  className="text-[0.6rem] text-[#777] border border-[#2a2a2a] rounded px-1.5 py-0.5 hover:text-[#e8d5a3] hover:border-[#e8d5a3]"
+                >
+                  Trocar
+                </button>
+              </div>
+
               {Object.keys(characters).length === 0 ? (
                 <div className="text-[0.72rem] text-[#777] text-center py-4">Carregue um roteiro para ver os personagens</div>
               ) : (
@@ -1081,61 +1207,95 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
               initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
               className="bg-[#141414] border border-[#2a2a2a] rounded-2xl p-6 max-w-sm w-full"
             >
-              <h2 className="font-serif text-xl mb-1">Voz de {showVoiceModal}</h2>
-              <p className="text-[0.72rem] text-[#777] mb-6 leading-relaxed">Escolha o perfil do personagem para atribuir a voz mais adequada.</p>
+              <h2 className="font-serif text-xl mb-1">Voz de {showVoiceModal === '__narrator__' ? 'Narrador' : showVoiceModal}</h2>
+              <p className="text-[0.72rem] text-[#777] mb-6 leading-relaxed">Escolha o perfil para atribuir a voz mais adequada.</p>
               
               <div className="space-y-2 max-h-80 overflow-y-auto mb-6 pr-2">
                 {elKey && elVoices.length ? (
-                  elVoices.map(v => (
-                    <button 
-                      key={v.voice_id}
-                      onClick={() => {
-                        setCharacters(prev => ({
-                          ...prev,
-                          [showVoiceModal]: { ...prev[showVoiceModal], elVozId: v.voice_id }
-                        }));
-                        setShowVoiceModal(null);
-                      }}
-                      className={cn(
-                        "w-full flex items-center justify-between p-3 rounded-lg border border-[#2a2a2a] transition-all",
-                        characters[showVoiceModal]?.elVozId === v.voice_id ? "border-[#e8d5a3] bg-[#e8d5a3]/5" : "hover:border-[#e8d5a3]"
-                      )}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="text-lg">🎙️</span>
-                        <div className="text-left">
-                          <div className="text-sm font-medium">{v.name}</div>
-                          <div className="text-[0.65rem] text-[#777]">ElevenLabs</div>
+                  elVoices.map(v => {
+                    const isSelected = showVoiceModal === '__narrator__' ? narratorVoiceId === v.voice_id : characters[showVoiceModal!]?.elVozId === v.voice_id;
+                    return (
+                      <div 
+                        key={v.voice_id}
+                        className={cn(
+                          "w-full flex items-center justify-between p-3 rounded-lg border border-[#2a2a2a] transition-all",
+                          isSelected ? "border-[#e8d5a3] bg-[#e8d5a3]/5" : "hover:border-[#e8d5a3]"
+                        )}
+                      >
+                        <button 
+                          onClick={() => {
+                            if (showVoiceModal === '__narrator__') {
+                              setNarratorVoiceId(v.voice_id);
+                            } else {
+                              setCharacters(prev => ({
+                                ...prev,
+                                [showVoiceModal!]: { ...prev[showVoiceModal!], elVozId: v.voice_id }
+                              }));
+                            }
+                            setShowVoiceModal(null);
+                          }}
+                          className="flex-1 flex items-center gap-3"
+                        >
+                          <span className="text-lg">🎙️</span>
+                          <div className="text-left">
+                            <div className="text-sm font-medium">{v.name}</div>
+                            <div className="text-[0.65rem] text-[#777]">ElevenLabs</div>
+                          </div>
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <button 
+                            onClick={() => previewVoice(v.voice_id, null)}
+                            className="p-2 hover:bg-[#2a2a2a] rounded-full text-[#e8d5a3]"
+                          >
+                            <Play className="w-4 h-4 fill-current" />
+                          </button>
+                          {isSelected && <Check className="w-4 h-4 text-[#e8d5a3]" />}
                         </div>
                       </div>
-                      {characters[showVoiceModal]?.elVozId === v.voice_id && <Check className="w-4 h-4 text-[#e8d5a3]" />}
-                    </button>
-                  ))
+                    );
+                  })
                 ) : (
-                  CASTING_PROFILES.map(profile => (
-                    <button 
-                      key={profile.id}
-                      onClick={() => {
-                        setCharacters(prev => ({
-                          ...prev,
-                          [showVoiceModal]: { ...prev[showVoiceModal], perfil: profile.id }
-                        }));
-                        setShowVoiceModal(null);
-                      }}
-                      className={cn(
-                        "w-full flex items-center justify-between p-3 rounded-lg border border-[#2a2a2a] transition-all",
-                        characters[showVoiceModal]?.perfil === profile.id ? "border-[#e8d5a3] bg-[#e8d5a3]/5" : "hover:border-[#e8d5a3]"
-                      )}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="text-lg">{profile.icon}</span>
-                        <div className="text-left">
-                          <div className="text-sm font-medium">{profile.label}</div>
+                  CASTING_PROFILES.map(profile => {
+                    const isSelected = showVoiceModal === '__narrator__' ? narratorProfile === profile.id : characters[showVoiceModal!]?.perfil === profile.id;
+                    return (
+                      <div 
+                        key={profile.id}
+                        className={cn(
+                          "w-full flex items-center justify-between p-3 rounded-lg border border-[#2a2a2a] transition-all",
+                          isSelected ? "border-[#e8d5a3] bg-[#e8d5a3]/5" : "hover:border-[#e8d5a3]"
+                        )}
+                      >
+                        <button 
+                          onClick={() => {
+                            if (showVoiceModal === '__narrator__') {
+                              setNarratorProfile(profile.id);
+                            } else {
+                              setCharacters(prev => ({
+                                ...prev,
+                                [showVoiceModal!]: { ...prev[showVoiceModal!], perfil: profile.id }
+                              }));
+                            }
+                            setShowVoiceModal(null);
+                          }}
+                          className="flex-1 flex items-center gap-3"
+                        >
+                          <span className="text-lg">{profile.icon}</span>
+                          <div className="text-left">
+                            <div className="text-sm font-medium">{profile.label}</div>
+                          </div>
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <button 
+                            onClick={() => previewVoice(null, profile.id)}
+                            className="p-2 hover:bg-[#2a2a2a] rounded-full text-[#e8d5a3]"
+                          >
+                            <Play className="w-4 h-4 fill-current" />
+                          </button>
+                          {isSelected && <Check className="w-4 h-4 text-[#e8d5a3]" />}
                         </div>
                       </div>
-                      {characters[showVoiceModal]?.perfil === profile.id && <Check className="w-4 h-4 text-[#e8d5a3]" />}
-                    </button>
-                  ))
+                    );
+                  })
                 )}
               </div>
               <button onClick={() => setShowVoiceModal(null)} className="w-full py-3 border border-[#2a2a2a] rounded-xl text-sm text-[#777] hover:text-white">Fechar</button>

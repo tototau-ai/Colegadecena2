@@ -22,6 +22,18 @@ export function parseGeneric(texto: string): ScriptLine[] {
     
     const tipo = detectarTipo(l, ta);
     
+    // Check for NAME: text format
+    const nameMatch = l.match(/^([A-ZÁÉÍÓÚÀÂÊÎÔÛÃÕÇ\s]{2,30}):\s*(.*)/);
+    if (nameMatch && tipo === 'action') {
+      const name = nameMatch[1].trim();
+      const text = nameMatch[2].trim();
+      if (ba) blocos.push(ba);
+      blocos.push({ texto: name, tipo: 'character' });
+      ba = { texto: text, tipo: 'dialogue' };
+      ta = 'dialogue';
+      return;
+    }
+
     if (ba && tipo === ta && (tipo === 'dialogue' || tipo === 'action')) {
       ba.texto += ' ' + l;
     } else {
@@ -35,7 +47,8 @@ export function parseGeneric(texto: string): ScriptLine[] {
   
   let tt: ScriptLine['tipo'] | null = null;
   blocos.forEach((b) => {
-    if (b.tipo === 'action' && (tt === 'character' || tt === 'direction' || tt === 'dialogue')) {
+    // Only convert action to dialogue if it follows character or direction
+    if (b.tipo === 'action' && (tt === 'character' || tt === 'direction')) {
       b.tipo = 'dialogue';
     }
     tt = b.tipo;
