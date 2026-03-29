@@ -4,7 +4,7 @@ import {
   Play, Pause, SkipBack, SkipForward, RotateCcw, 
   Upload, FileText, Clipboard, Globe, Mic, 
   User, Settings, X, Check, Edit3, Trash2, 
-  Plus, Undo2, CreditCard, AlertCircle, Menu
+  Plus, Undo2, CreditCard, AlertCircle, Menu, Search
 } from 'lucide-react';
 import { ScriptLine, Character, CastingProfile, LineType } from '../types';
 import { parseFDX } from '../lib/fdx-parser';
@@ -86,6 +86,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   // Modals
   const [showPaywall, setShowPaywall] = useState(false);
   const [showVoiceModal, setShowVoiceModal] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
   
   const synth = useRef<SpeechSynthesis | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -1202,103 +1203,166 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
       {/* Voice Modal */}
       <AnimatePresence>
         {showVoiceModal && (
-          <div className="fixed inset-0 bg-black/80 z-[300] flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-black/80 z-[300] flex items-center justify-center p-4 backdrop-blur-sm">
             <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-[#141414] border border-[#2a2a2a] rounded-2xl p-6 max-w-sm w-full"
+              initial={{ scale: 0.95, opacity: 0, y: 20 }} 
+              animate={{ scale: 1, opacity: 1, y: 0 }} 
+              exit={{ scale: 0.95, opacity: 0, y: 20 }}
+              className="bg-[#141414] border border-[#2a2a2a] rounded-3xl p-8 max-w-2xl w-full shadow-2xl flex flex-col max-h-[85vh]"
             >
-              <h2 className="font-serif text-xl mb-1">Voz de {showVoiceModal === '__narrator__' ? 'Narrador' : showVoiceModal}</h2>
-              <p className="text-[0.72rem] text-[#777] mb-6 leading-relaxed">Escolha o perfil para atribuir a voz mais adequada.</p>
+              <div className="flex items-center justify-between mb-6">
+                <div>
+                  <h2 className="font-serif text-2xl text-[#e8d5a3]">Voz de {showVoiceModal === '__narrator__' ? 'Narrador' : showVoiceModal}</h2>
+                  <p className="text-[0.75rem] text-[#777] mt-1 leading-relaxed">Escolha o perfil ou voz ElevenLabs para este personagem.</p>
+                </div>
+                <button 
+                  onClick={() => { setShowVoiceModal(null); setSearchTerm(''); }}
+                  className="p-2 hover:bg-[#2a2a2a] rounded-full text-[#777] hover:text-white transition-colors"
+                >
+                  <X className="w-6 h-6" />
+                </button>
+              </div>
+
+              {/* Search Bar */}
+              <div className="relative mb-6">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777]" />
+                <input 
+                  type="text"
+                  placeholder="Buscar voz ou perfil..."
+                  className="w-full bg-[#1e1e1e] border border-[#2a2a2a] rounded-xl py-3 pl-11 pr-4 text-sm text-white focus:outline-none focus:border-[#e8d5a3] transition-colors"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
+              </div>
               
-              <div className="space-y-2 max-h-80 overflow-y-auto mb-6 pr-2">
+              <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-3">
                 {elKey && elVoices.length ? (
-                  elVoices.map(v => {
-                    const isSelected = showVoiceModal === '__narrator__' ? narratorVoiceId === v.voice_id : characters[showVoiceModal!]?.elVozId === v.voice_id;
-                    return (
-                      <div 
-                        key={v.voice_id}
-                        className={cn(
-                          "w-full flex items-center justify-between p-3 rounded-lg border border-[#2a2a2a] transition-all",
-                          isSelected ? "border-[#e8d5a3] bg-[#e8d5a3]/5" : "hover:border-[#e8d5a3]"
-                        )}
-                      >
-                        <button 
-                          onClick={() => {
-                            if (showVoiceModal === '__narrator__') {
-                              setNarratorVoiceId(v.voice_id);
-                            } else {
-                              setCharacters(prev => ({
-                                ...prev,
-                                [showVoiceModal!]: { ...prev[showVoiceModal!], elVozId: v.voice_id }
-                              }));
-                            }
-                            setShowVoiceModal(null);
-                          }}
-                          className="flex-1 flex items-center gap-3"
+                  elVoices
+                    .filter(v => v.name.toLowerCase().includes(searchTerm.toLowerCase()))
+                    .map(v => {
+                      const isSelected = showVoiceModal === '__narrator__' ? narratorVoiceId === v.voice_id : characters[showVoiceModal!]?.elVozId === v.voice_id;
+                      return (
+                        <div 
+                          key={v.voice_id}
+                          className={cn(
+                            "group w-full flex items-center gap-4 p-4 rounded-2xl border transition-all duration-300",
+                            isSelected ? "border-[#e8d5a3] bg-[#e8d5a3]/5" : "border-[#2a2a2a] hover:border-[#e8d5a3]/40 hover:bg-[#1e1e1e]"
+                          )}
                         >
-                          <span className="text-lg">🎙️</span>
-                          <div className="text-left">
-                            <div className="text-sm font-medium">{v.name}</div>
-                            <div className="text-[0.65rem] text-[#777]">ElevenLabs</div>
-                          </div>
-                        </button>
-                        <div className="flex items-center gap-2">
                           <button 
-                            onClick={() => previewVoice(v.voice_id, null)}
-                            className="p-2 hover:bg-[#2a2a2a] rounded-full text-[#e8d5a3]"
+                            onClick={() => {
+                              if (showVoiceModal === '__narrator__') {
+                                setNarratorVoiceId(v.voice_id);
+                              } else {
+                                setCharacters(prev => ({
+                                  ...prev,
+                                  [showVoiceModal!]: { ...prev[showVoiceModal!], elVozId: v.voice_id }
+                                }));
+                              }
+                              setShowVoiceModal(null);
+                              setSearchTerm('');
+                            }}
+                            className="flex-1 flex items-center gap-4"
                           >
-                            <Play className="w-4 h-4 fill-current" />
+                            <div className="w-12 h-12 rounded-xl bg-[#2a2a2a] flex items-center justify-center text-xl group-hover:scale-110 transition-transform">
+                              🎙️
+                            </div>
+                            <div className="text-left">
+                              <div className="text-sm font-semibold text-white">{v.name}</div>
+                              <div className="text-[0.65rem] text-[#777] uppercase tracking-wider mt-0.5">ElevenLabs Premium</div>
+                            </div>
                           </button>
-                          {isSelected && <Check className="w-4 h-4 text-[#e8d5a3]" />}
+                          
+                          <div className="flex items-center gap-3">
+                            <button 
+                              onClick={() => previewVoice(v.voice_id, null)}
+                              className="w-10 h-10 flex items-center justify-center bg-[#2a2a2a] hover:bg-[#e8d5a3] hover:text-black rounded-full text-[#e8d5a3] transition-all"
+                              title="Ouvir amostra"
+                            >
+                              <Play className="w-4 h-4 fill-current" />
+                            </button>
+                            {isSelected && (
+                              <div className="w-10 h-10 flex items-center justify-center bg-[#e8d5a3]/10 rounded-full">
+                                <Check className="w-5 h-5 text-[#e8d5a3]" />
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })
+                      );
+                    })
                 ) : (
-                  CASTING_PROFILES.map(profile => {
-                    const isSelected = showVoiceModal === '__narrator__' ? narratorProfile === profile.id : characters[showVoiceModal!]?.perfil === profile.id;
-                    return (
-                      <div 
-                        key={profile.id}
-                        className={cn(
-                          "w-full flex items-center justify-between p-3 rounded-lg border border-[#2a2a2a] transition-all",
-                          isSelected ? "border-[#e8d5a3] bg-[#e8d5a3]/5" : "hover:border-[#e8d5a3]"
-                        )}
-                      >
-                        <button 
-                          onClick={() => {
-                            if (showVoiceModal === '__narrator__') {
-                              setNarratorProfile(profile.id);
-                            } else {
-                              setCharacters(prev => ({
-                                ...prev,
-                                [showVoiceModal!]: { ...prev[showVoiceModal!], perfil: profile.id }
-                              }));
-                            }
-                            setShowVoiceModal(null);
-                          }}
-                          className="flex-1 flex items-center gap-3"
+                  CASTING_PROFILES
+                    .filter(p => p.label.toLowerCase().includes(searchTerm.toLowerCase()))
+                    .map(profile => {
+                      const isSelected = showVoiceModal === '__narrator__' ? narratorProfile === profile.id : characters[showVoiceModal!]?.perfil === profile.id;
+                      return (
+                        <div 
+                          key={profile.id}
+                          className={cn(
+                            "group w-full flex items-center gap-4 p-4 rounded-2xl border transition-all duration-300",
+                            isSelected ? "border-[#e8d5a3] bg-[#e8d5a3]/5" : "border-[#2a2a2a] hover:border-[#e8d5a3]/40 hover:bg-[#1e1e1e]"
+                          )}
                         >
-                          <span className="text-lg">{profile.icon}</span>
-                          <div className="text-left">
-                            <div className="text-sm font-medium">{profile.label}</div>
-                          </div>
-                        </button>
-                        <div className="flex items-center gap-2">
                           <button 
-                            onClick={() => previewVoice(null, profile.id)}
-                            className="p-2 hover:bg-[#2a2a2a] rounded-full text-[#e8d5a3]"
+                            onClick={() => {
+                              if (showVoiceModal === '__narrator__') {
+                                setNarratorProfile(profile.id);
+                              } else {
+                                setCharacters(prev => ({
+                                  ...prev,
+                                  [showVoiceModal!]: { ...prev[showVoiceModal!], perfil: profile.id }
+                                }));
+                              }
+                              setShowVoiceModal(null);
+                              setSearchTerm('');
+                            }}
+                            className="flex-1 flex items-center gap-4"
                           >
-                            <Play className="w-4 h-4 fill-current" />
+                            <div className="w-12 h-12 rounded-xl bg-[#2a2a2a] flex items-center justify-center text-2xl group-hover:scale-110 transition-transform">
+                              {profile.icon}
+                            </div>
+                            <div className="text-left">
+                              <div className="text-sm font-semibold text-white">{profile.label}</div>
+                              <div className="text-[0.65rem] text-[#777] uppercase tracking-wider mt-0.5">Voz do Sistema</div>
+                            </div>
                           </button>
-                          {isSelected && <Check className="w-4 h-4 text-[#e8d5a3]" />}
+                          
+                          <div className="flex items-center gap-3">
+                            <button 
+                              onClick={() => previewVoice(null, profile.id)}
+                              className="w-10 h-10 flex items-center justify-center bg-[#2a2a2a] hover:bg-[#e8d5a3] hover:text-black rounded-full text-[#e8d5a3] transition-all"
+                              title="Ouvir amostra"
+                            >
+                              <Play className="w-4 h-4 fill-current" />
+                            </button>
+                            {isSelected && (
+                              <div className="w-10 h-10 flex items-center justify-center bg-[#e8d5a3]/10 rounded-full">
+                                <Check className="w-5 h-5 text-[#e8d5a3]" />
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })
+                      );
+                    })
+                )}
+                
+                {searchTerm && (
+                  (elKey && elVoices.length ? elVoices : CASTING_PROFILES).filter(x => (x.name || x.label).toLowerCase().includes(searchTerm.toLowerCase())).length === 0 && (
+                    <div className="text-center py-12 text-[#777]">
+                      Nenhuma voz encontrada para "{searchTerm}"
+                    </div>
+                  )
                 )}
               </div>
-              <button onClick={() => setShowVoiceModal(null)} className="w-full py-3 border border-[#2a2a2a] rounded-xl text-sm text-[#777] hover:text-white">Fechar</button>
+              
+              <div className="mt-8 pt-6 border-t border-[#2a2a2a]">
+                <button 
+                  onClick={() => { setShowVoiceModal(null); setSearchTerm(''); }} 
+                  className="w-full py-4 bg-[#1e1e1e] border border-[#2a2a2a] rounded-2xl text-sm font-medium text-[#777] hover:text-white hover:border-white transition-all"
+                >
+                  Fechar
+                </button>
+              </div>
             </motion.div>
           </div>
         )}
@@ -1343,6 +1407,19 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
 
       <style>{`
         .scroll-smooth { scroll-behavior: smooth; }
+        .custom-scrollbar::-webkit-scrollbar {
+          width: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+          background: #141414;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+          background: #2a2a2a;
+          border-radius: 10px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+          background: #e8d5a3;
+        }
       `}</style>
     </div>
   );
