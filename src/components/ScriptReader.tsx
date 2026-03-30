@@ -53,6 +53,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   const [narratorProfile, setNarratorProfile] = useState('neutro');
   
   const isPlayingRef = useRef(false);
+  const lastStartedIdx = useRef(-1);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   
   const [elKey, setElKey] = useState('');
@@ -205,6 +206,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
       })
       .then(r => { if (!r.ok) throw new Error(); return r.blob(); })
       .then(blob => {
+        if (!isPlayingRef.current) return;
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         audioRef.current = audio;
@@ -231,6 +233,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
       })
       .then(r => r.blob())
       .then(blob => {
+        if (!isPlayingRef.current) return;
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         audioRef.current = audio;
@@ -271,6 +274,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
   };
 
   const playLine = useCallback((idx: number) => {
+    lastStartedIdx.current = idx;
     if (timerRef.current) clearTimeout(timerRef.current);
     
     if (!isPlayingRef.current || idx >= lines.length) {
@@ -324,9 +328,12 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
     }
 
     speakText(line.texto, line.narrador || null, () => {
-      if (isPlayingRef.current) playLine(idx + 1);
+      if (isPlayingRef.current) {
+        lastStartedIdx.current = idx + 1;
+        playLine(idx + 1);
+      }
     });
-  }, [lines, readMode, isActorMode, actorCharacter, speakText, currentLineIdx]);
+  }, [lines, readMode, isActorMode, actorCharacter, speakText]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -388,11 +395,15 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
 
   useEffect(() => {
     if (isPlaying && !isWaitingForActor) {
-      playLine(currentLineIdx);
+      if (lastStartedIdx.current !== currentLineIdx) {
+        lastStartedIdx.current = currentLineIdx;
+        playLine(currentLineIdx);
+      }
     } else if (!isPlaying) {
+      lastStartedIdx.current = -1;
       stopAudio();
     }
-  }, [isPlaying, isWaitingForActor, playLine, stopAudio]);
+  }, [isPlaying, isWaitingForActor, currentLineIdx, playLine, stopAudio]);
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
