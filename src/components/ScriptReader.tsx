@@ -584,7 +584,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
 
         {/* Sidebar */}
         <aside className={cn(
-          "fixed inset-y-0 left-0 w-72 border-r border-[#2a2a2a] flex flex-col shrink-0 overflow-y-auto bg-[#0a0a0a] z-50 transition-transform duration-300 md:relative md:translate-x-0",
+          "fixed inset-y-0 left-0 w-72 border-r border-[#2a2a2a] flex flex-col shrink-0 overflow-y-auto bg-[#0a0a0a] z-50 transition-transform duration-300 md:relative md:translate-x-0 custom-scrollbar",
           isSidebarOpen ? "translate-x-0" : "-translate-x-full"
         )}>
           {/* Upload Section */}
@@ -769,7 +769,7 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
           </section>
 
           {/* Characters List */}
-          <section className="p-4 flex-1 overflow-y-auto">
+          <section className="p-4 flex-1">
             <div className="text-[0.6rem] tracking-widest uppercase text-[#777] mb-3">Personagens e Vozes</div>
             <div className="space-y-2">
               {/* Narrator Entry */}
@@ -786,9 +786,9 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                 </div>
                 <button 
                   onClick={() => setShowVoiceModal('__narrator__')}
-                  className="text-[0.6rem] text-[#777] border border-[#2a2a2a] rounded px-1.5 py-0.5 hover:text-[#e8d5a3] hover:border-[#e8d5a3]"
+                  className="text-[0.7rem] text-[#e8d5a3] border border-[#e8d5a3]/30 rounded-lg px-3 py-1.5 hover:bg-[#e8d5a3] hover:text-[#0a0a0a] transition-all font-medium"
                 >
-                  Trocar
+                  Trocar voz
                 </button>
               </div>
 
@@ -812,18 +812,18 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                         {char.iniciais}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="text-[0.78rem] font-medium truncate flex items-center gap-1">
+                        <div className="text-[0.82rem] font-medium truncate flex items-center gap-1">
                           {name}
-                          {isActor && <span className="text-[0.58rem] text-[#e8d5a3] border border-[#e8d5a3] rounded px-1">você</span>}
+                          {isActor && <span className="text-[0.6rem] text-[#e8d5a3] border border-[#e8d5a3] rounded px-1.5 py-0.5 ml-1">você</span>}
                         </div>
-                        <div className="text-[0.65rem] text-[#777] truncate">{voiceLabel}</div>
+                        <div className="text-[0.7rem] text-[#777] truncate mt-0.5">{voiceLabel}</div>
                       </div>
                       {!isActor && (
                         <button 
                           onClick={() => setShowVoiceModal(name)}
-                          className="text-[0.6rem] text-[#777] border border-[#2a2a2a] rounded px-1.5 py-0.5 hover:text-[#e8d5a3] hover:border-[#e8d5a3]"
+                          className="text-[0.7rem] text-[#e8d5a3] border border-[#e8d5a3]/30 rounded-lg px-3 py-1.5 hover:bg-[#e8d5a3] hover:text-[#0a0a0a] transition-all font-medium whitespace-nowrap"
                         >
-                          Trocar
+                          Trocar voz
                         </button>
                       )}
                     </div>
@@ -1208,28 +1208,28 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
               initial={{ scale: 0.95, opacity: 0, y: 20 }} 
               animate={{ scale: 1, opacity: 1, y: 0 }} 
               exit={{ scale: 0.95, opacity: 0, y: 20 }}
-              className="bg-[#141414] border border-[#2a2a2a] rounded-3xl p-8 max-w-2xl w-full shadow-2xl flex flex-col max-h-[85vh]"
+              className="bg-[#141414] border border-[#2a2a2a] rounded-3xl p-5 md:p-8 max-w-2xl w-full shadow-2xl flex flex-col max-h-[90vh]"
             >
-              <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center justify-between mb-4 md:mb-6">
                 <div>
-                  <h2 className="font-serif text-2xl text-[#e8d5a3]">Voz de {showVoiceModal === '__narrator__' ? 'Narrador' : showVoiceModal}</h2>
-                  <p className="text-[0.75rem] text-[#777] mt-1 leading-relaxed">Escolha o perfil ou voz ElevenLabs para este personagem.</p>
+                  <h2 className="font-serif text-xl md:text-2xl text-[#e8d5a3]">Voz de {showVoiceModal === '__narrator__' ? 'Narrador' : showVoiceModal}</h2>
+                  <p className="text-[0.7rem] md:text-[0.75rem] text-[#777] mt-1 leading-relaxed">Escolha o perfil ou voz ElevenLabs para este personagem.</p>
                 </div>
                 <button 
                   onClick={() => { setShowVoiceModal(null); setSearchTerm(''); }}
                   className="p-2 hover:bg-[#2a2a2a] rounded-full text-[#777] hover:text-white transition-colors"
                 >
-                  <X className="w-6 h-6" />
+                  <X className="w-5 h-5 md:w-6 md:h-6" />
                 </button>
               </div>
 
               {/* Search Bar */}
-              <div className="relative mb-6">
+              <div className="relative mb-4 md:mb-6">
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777]" />
                 <input 
                   type="text"
                   placeholder="Buscar voz ou perfil..."
-                  className="w-full bg-[#1e1e1e] border border-[#2a2a2a] rounded-xl py-3 pl-11 pr-4 text-sm text-white focus:outline-none focus:border-[#e8d5a3] transition-colors"
+                  className="w-full bg-[#1e1e1e] border border-[#2a2a2a] rounded-xl py-2.5 md:py-3 pl-11 pr-4 text-sm text-white focus:outline-none focus:border-[#e8d5a3] transition-colors"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                 />
@@ -1268,8 +1268,8 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                               🎙️
                             </div>
                             <div className="text-left">
-                              <div className="text-sm font-semibold text-white">{v.name}</div>
-                              <div className="text-[0.65rem] text-[#777] uppercase tracking-wider mt-0.5">ElevenLabs Premium</div>
+                              <div className="text-sm md:text-base font-semibold text-white">{v.name}</div>
+                              <div className="text-[0.7rem] text-[#777] uppercase tracking-wider mt-0.5">ElevenLabs Premium</div>
                             </div>
                           </button>
                           
@@ -1322,8 +1322,8 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
                               {profile.icon}
                             </div>
                             <div className="text-left">
-                              <div className="text-sm font-semibold text-white">{profile.label}</div>
-                              <div className="text-[0.65rem] text-[#777] uppercase tracking-wider mt-0.5">Voz do Sistema</div>
+                              <div className="text-sm md:text-base font-semibold text-white">{profile.label}</div>
+                              <div className="text-[0.7rem] text-[#777] uppercase tracking-wider mt-0.5">Voz do Sistema</div>
                             </div>
                           </button>
                           
@@ -1408,14 +1408,15 @@ export default function ScriptReader({ onBack }: ScriptReaderProps) {
       <style>{`
         .scroll-smooth { scroll-behavior: smooth; }
         .custom-scrollbar::-webkit-scrollbar {
-          width: 6px;
+          width: 10px;
         }
         .custom-scrollbar::-webkit-scrollbar-track {
-          background: #141414;
+          background: #0a0a0a;
         }
         .custom-scrollbar::-webkit-scrollbar-thumb {
           background: #2a2a2a;
           border-radius: 10px;
+          border: 2px solid #0a0a0a;
         }
         .custom-scrollbar::-webkit-scrollbar-thumb:hover {
           background: #e8d5a3;
